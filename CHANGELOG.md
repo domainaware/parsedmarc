@@ -5,6 +5,7 @@
 ### Bug fixes
 
 - **The map-maintenance scripts `classify_unknown_domains.py`, `find_unknown_base_reverse_dns.py` and `find_unmapped_as_domains.py` no longer fail type checking against maxminddb 3.3.0, and skip IPinfo records whose `as_domain` is not a string.** maxminddb 3.3.0 types a record value as `str | bytes | bytearray | bool | float | int` (or a list or dict of them), so the scripts now check that each value is a `str` before calling string methods on it. `classify_unknown_domains.py` and `find_unknown_base_reverse_dns.py` also skip a record whose `as_name` is not a string; `find_unmapped_as_domains.py` keeps such a record and treats its name as empty. Records with string values behave as before.
+- **A policy's SMTP TLS rows no longer carry the previous policy's `policy_strings` and `mx_host_patterns`.** `parsed_smtp_tls_reports_to_csv_rows()` created its row template once per report, and each policy wrote its `policy_strings` and `mx_host_patterns` into it. A later policy that lacks one or both fields kept the earlier policy's value for each missing field, in its own row and in its failure-detail rows. RFC 8460 §4 allows several policies in one report (its example is an MTA-STS policy and a DANE TLSA record for the same domain and MX), §4.4 describes `mx-host` for an `sts` policy, and a `no-policy-found` policy has no policy string. The template is now created for each policy. The SMTP TLS CSV file and the syslog, GELF and Loki outputs are built from these rows; the other outputs do not use them.
 
 ## 11.3.0
 
