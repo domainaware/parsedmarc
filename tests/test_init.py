@@ -2292,9 +2292,11 @@ class Test(unittest.TestCase):
         mx_host_patterns, and no other policy's.
 
         RFC 8460 §4.4 puts "policy-string" and "mx-host" inside each entry
-        of "policies" and describes "mx-host" "in the case where
-        "policy-type" is "sts""; §4 uses "no-policy-found" when no policy
-        could be found, so a later policy can have neither. In
+        of "policies", and defines the MX host patterns (the "mx-host" key,
+        whose value it calls "mx-host-pattern") only for an "sts" policy.
+        §4 uses "no-policy-found" when neither a DANE nor an MTA-STS policy
+        could be found, and §4.4 defines "policy-string" as an encoding of
+        one of those two, so such a policy has neither field. In
         samples/smtp_tls/two_policies.json an "sts" policy is followed by a
         "no-policy-found" policy with one failure detail. The row template
         was created once per report and each policy wrote into it, so the
@@ -2324,10 +2326,11 @@ class Test(unittest.TestCase):
 
         RFC 8460 §4: "Reporters may report multiple applied policies (for
         example, an MTA-STS Policy and a DANE TLSA record for the same
-        domain and MX)". §4.4 describes "mx-host" for the case where
-        "policy-type" is "sts", so the "tlsa" policy here has a policy
-        string but no "mx-host". The row template was created once per
-        report, so the "tlsa" rows kept the "sts" policy's MX patterns."""
+        domain and MX)". §4.4 defines the MX host patterns (the "mx-host"
+        key, whose value it calls "mx-host-pattern") only for an "sts"
+        policy, so the "tlsa" policy here has a policy string but no
+        "mx-host". The row template was created once per report, so the
+        "tlsa" rows kept the "sts" policy's MX patterns."""
         report_json = json.dumps(
             {
                 "organization-name": "Org",
