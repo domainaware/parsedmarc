@@ -1460,8 +1460,11 @@ def parsed_smtp_tls_reports_to_csv_rows(
             "end_date": report["end_date"],
             "report_id": report["report_id"],
         }
-        record: dict[str, Any] = common_fields.copy()
         for policy in report["policies"]:
+            # Built per policy: policy_strings and mx_host_patterns belong
+            # to one policy, and a policy that lacks either must not get the
+            # previous policy's value.
+            record: dict[str, Any] = common_fields.copy()
             if "policy_strings" in policy:
                 record["policy_strings"] = "|".join(policy["policy_strings"])
             if "mx_host_patterns" in policy:
