@@ -2287,6 +2287,108 @@ class Test(unittest.TestCase):
         self.assertEqual(rows[0]["organization_name"], "Org")
         self.assertEqual(rows[0]["policy_domain"], "example.com")
 
+    def testSmtpTlsCsvRowsKeepPolicyFieldsWithinTheirPolicy(self):
+        """The rows of a policy carry that policy's policy_strings and
+        mx_host_patterns, and no other policy's.
+
+        RFC 8460 §4.4 puts "policy-string" and "mx-host" inside each entry
+        of "policies", and defines the MX host patterns (the "mx-host" key,
+        whose value it calls "mx-host-pattern") only for an "sts" policy.
+        §4 uses "no-policy-found" when neither a DANE nor an MTA-STS policy
+        could be found, and §4.4 defines "policy-string" as an encoding of
+        one of those two, so such a policy has neither field. In
+        samples/smtp_tls/two_policies.json an "sts" policy is followed by a
+        "no-policy-found" policy with one failure detail. The row template
+        was created once per report and each policy wrote into it, so the
+        second policy's rows kept the first policy's values."""
+        result = parsedmarc.parse_report_file(
+            "samples/smtp_tls/two_policies.json", offline=True
+        )
+        report = cast(SMTPTLSReport, result["report"])
+        rows = parsedmarc.parsed_smtp_tls_reports_to_csv_rows(report)
+        self.assertEqual(len(rows), 3)
+        sts_row, no_policy_row, failure_row = rows
+        self.assertEqual(sts_row["policy_type"], "sts")
+        self.assertEqual(
+            sts_row["policy_strings"],
+            "version: STSv1|mode: enforce|mx: *.mail.example.com|max_age: 86400",
+        )
+        self.assertEqual(sts_row["mx_host_patterns"], "*.mail.example.com")
+        self.assertEqual(no_policy_row["policy_type"], "no-policy-found")
+        self.assertEqual(failure_row["result_type"], "starttls-not-supported")
+        for row in (no_policy_row, failure_row):
+            self.assertNotIn("policy_strings", row)
+            self.assertNotIn("mx_host_patterns", row)
+
+    def testSmtpTlsCsvRowsTlsaPolicyDoesNotGetStsMxHosts(self):
+        """A "tlsa" policy that follows an "sts" policy keeps its own
+        policy_strings and gets no mx_host_patterns.
+
+        RFC 8460 §4: "Reporters may report multiple applied policies (for
+        example, an MTA-STS Policy and a DANE TLSA record for the same
+        domain and MX)". §4.4 defines the MX host patterns (the "mx-host"
+        key, whose value it calls "mx-host-pattern") only for an "sts"
+        policy, so the "tlsa" policy here has a policy string but no
+        "mx-host". The row template was created once per report, so the
+        "tlsa" rows kept the "sts" policy's MX patterns."""
+        report_json = json.dumps(
+            {
+                "organization-name": "Org",
+                "date-range": {
+                    "start-datetime": "2024-01-01T00:00:00Z",
+                    "end-datetime": "2024-01-02T00:00:00Z",
+                },
+                "contact-info": "a@b.com",
+                "report-id": "r1",
+                "policies": [
+                    {
+                        "policy": {
+                            "policy-type": "sts",
+                            "policy-domain": "example.com",
+                            "policy-string": [
+                                "version: STSv1",
+                                "mode: enforce",
+                                "mx: *.mail.example.com",
+                                "max_age: 86400",
+                            ],
+                            "mx-host": ["*.mail.example.com"],
+                        },
+                        "summary": {
+                            "total-successful-session-count": 10,
+                            "total-failure-session-count": 0,
+                        },
+                    },
+                    {
+                        "policy": {
+                            "policy-type": "tlsa",
+                            "policy-domain": "example.com",
+                            "policy-string": ["3 1 1 0123456789ABCDEF"],
+                        },
+                        "summary": {
+                            "total-successful-session-count": 3,
+                            "total-failure-session-count": 1,
+                        },
+                        "failure-details": [
+                            {
+                                "result-type": "dane-required",
+                                "sending-mta-ip": "198.51.100.7",
+                                "receiving-mx-hostname": "mx1.mail.example.com",
+                                "failed-session-count": 1,
+                            }
+                        ],
+                    },
+                ],
+            }
+        )
+        parsed = parsedmarc.parse_smtp_tls_report_json(report_json)
+        rows = parsedmarc.parsed_smtp_tls_reports_to_csv_rows(parsed)
+        self.assertEqual(len(rows), 3)
+        self.assertEqual(rows[1]["policy_type"], "tlsa")
+        self.assertEqual(rows[1]["policy_strings"], "3 1 1 0123456789ABCDEF")
+        self.assertEqual(rows[2]["policy_strings"], "3 1 1 0123456789ABCDEF")
+        for row in (rows[1], rows[2]):
+            self.assertNotIn("mx_host_patterns", row)
+
     def testParsedAggregateReportsToCsvRowsList(self):
         """parsed_aggregate_reports_to_csv_rows handles list of reports"""
         result = parsedmarc.parse_report_file(
