@@ -130,10 +130,15 @@ class KafkaClient(object):
             return
 
         for report in aggregate_reports:
+            # Work on copies: the CLI passes the same report dict to every
+            # output, so popping report_metadata or adding keys to the
+            # caller's records would break the outputs that run after Kafka.
+            report = dict(report)
             report["date_range"] = self.generate_date_range(report)
             report = self.strip_metadata(report)
 
-            for slice in report["records"]:
+            for record in report["records"]:
+                slice = dict(record)
                 slice["date_range"] = report["date_range"]
                 slice["org_name"] = report["org_name"]
                 slice["org_email"] = report["org_email"]

@@ -1,5 +1,6 @@
 """Tests for parsedmarc.kafkaclient"""
 
+import copy
 import json
 import unittest
 from typing import cast
@@ -146,6 +147,25 @@ class TestSaveAggregateReportsToKafka(unittest.TestCase):
             self.assertEqual(
                 slice_["policy_published"], {"domain": "example.com", "p": "none"}
             )
+
+    def test_caller_report_is_not_modified(self):
+        """The CLI hands the same report dict to every output, so Kafka
+        must not pop report_metadata or add keys to the records: the
+        outputs and the results email that run after it (S3, PostgreSQL,
+        syslog, GELF, webhook, Loki, Splunk HEC, Log Analytics, email) read
+        report["report_metadata"]."""
+        client = self._client()
+        report = _aggregate_report()
+        expected = copy.deepcopy(report)
+        client.save_aggregate_reports_to_kafka(report, "topic")
+        self.assertEqual(report, expected)
+        # Saving the same report again (a second output, or a retry) still
+        # sends every record with its metadata.
+        client.save_aggregate_reports_to_kafka(report, "topic")
+        sent = [call.args[1] for call in _producer(client).send.call_args_list]
+        self.assertEqual(len(sent), 4)
+        self.assertEqual(sent[0], sent[2])
+        self.assertEqual(sent[0]["report_id"], "r-123")
 
     def test_empty_list_is_a_noop(self):
         client = self._client()
