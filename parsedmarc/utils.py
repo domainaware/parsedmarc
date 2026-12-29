@@ -1031,7 +1031,7 @@ def configure_ipinfo_api(
         logger.info("IPinfo API configured")
 
 
-def _get_ip_worker_state() -> tuple[str | None, str | None]:
+def _get_ip_worker_state() -> tuple[str | None, ...]:
     """Snapshot the IP-lookup configuration a pool worker must reproduce.
 
     ``_IPINFO_API_TOKEN`` and ``_IP_DB_PATH`` are process globals set only
@@ -1050,10 +1050,18 @@ def _get_ip_worker_state() -> tuple[str | None, str | None]:
     behaves exactly as the parent would for that element (no IPinfo API;
     MMDB selected on demand at lookup time).
     """
+    if _IP2LOCATION_API_ENABLED:
+        return (
+            _IPINFO_API_TOKEN,
+            _IP_DB_PATH,
+            _IP2LOCATION_API_KEY or "",
+        )
     return _IPINFO_API_TOKEN, _IP_DB_PATH
 
 
-def _set_ip_worker_state(token: str | None, db_path: str | None) -> None:
+def _set_ip_worker_state(
+    token: str | None, db_path: str | None, ip2location_key: str | None = None
+) -> None:
     """Restore a snapshot taken by :func:`_get_ip_worker_state`.
 
     ``_LAST_LOGGED_IP_DB_PATH`` is deliberately not restored: it only
@@ -1063,6 +1071,7 @@ def _set_ip_worker_state(token: str | None, db_path: str | None) -> None:
     global _IPINFO_API_TOKEN, _IP_DB_PATH
     _IPINFO_API_TOKEN = token
     _IP_DB_PATH = db_path
+    configure_ip2location_api(ip2location_key is not None, ip2location_key)
 
 
 def _ipinfo_api_lookup(ip_address: str) -> _IPDatabaseRecord | None:
@@ -1110,6 +1119,97 @@ def _ipinfo_api_lookup(ip_address: str) -> _IPDatabaseRecord | None:
         return None
 
     return _normalize_ip_record(payload)
+
+
+_IP2LOCATION_API_URL = "https://api.ip2location.io/"
+_IP2LOCATION_API_ENABLED = False
+_IP2LOCATION_API_KEY: str | None = None
+_IP2LOCATION_RATE_LIMITED = False
+
+
+def configure_ip2location_api(enabled: bool, api_key: str | None = None) -> None:
+    """Enable or disable the IP2Location.io API for online IP lookups.
+
+    The API works without a key (limited to 1,000 queries per day) or with an
+    optional key. When enabled it is queried before the IPinfo API.
+    """
+    global _IP2LOCATION_API_ENABLED, _IP2LOCATION_API_KEY, _IP2LOCATION_RATE_LIMITED
+    _IP2LOCATION_API_ENABLED = bool(enabled)
+    _IP2LOCATION_API_KEY = (api_key or "").strip() or None
+    if not enabled:
+        _IP2LOCATION_API_KEY = None
+    _IP2LOCATION_RATE_LIMITED = False
+
+
+def _ip2location_api_lookup(ip_address: str) -> _IPDatabaseRecord | None:
+    """Look up country and ASN through IP2Location.io, or return None."""
+    global _IP2LOCATION_RATE_LIMITED
+    if not _IP2LOCATION_API_ENABLED or _IP2LOCATION_RATE_LIMITED:
+        return None
+
+    headers = {"User-Agent": USER_AGENT, "Accept": "application/json"}
+    if _IP2LOCATION_API_KEY:
+        headers["Authorization"] = f"Bearer {_IP2LOCATION_API_KEY}"
+    try:
+        response = httpx.get(
+            _IP2LOCATION_API_URL,
+            headers=headers,
+            params={"ip": ip_address},
+            timeout=_IPINFO_API_TIMEOUT,
+            follow_redirects=False,
+        )
+    except httpx.HTTPError as e:
+        logger.debug(
+            f"IP2Location.io API request for {ip_address} failed: {type(e).__name__}"
+        )
+        return None
+
+    if response.status_code in (401, 403):
+        _IP2LOCATION_RATE_LIMITED = True
+        logger.warning(
+            "IP2Location.io API rejected the request "
+            f"(HTTP {response.status_code}); using the remaining IP "
+            "lookup sources"
+        )
+        return None
+    if response.status_code == 429:
+        _IP2LOCATION_RATE_LIMITED = True
+        logger.warning(
+            "IP2Location.io API quota reached; using the remaining IP "
+            "lookup sources until the configuration is reloaded or the "
+            "process is restarted"
+        )
+        return None
+    if not response.is_success:
+        logger.debug(
+            f"IP2Location.io API returned HTTP {response.status_code} for {ip_address}"
+        )
+        return None
+
+    try:
+        payload = response.json()
+    except ValueError:
+        return None
+    if not isinstance(payload, dict) or payload.get("error"):
+        return None
+    country = payload.get("country_code")
+    if not isinstance(country, str) or not country or country == "-":
+        country = None
+    asn = payload.get("asn")
+    if not isinstance(asn, (str, int)) or isinstance(asn, bool):
+        asn = None
+    as_name = payload.get("as")
+    if not isinstance(as_name, str) or as_name == "-":
+        as_name = None
+    if country is None and asn in (None, "", "-"):
+        return None
+    return _normalize_ip_record(
+        {
+            "country_code": country,
+            "asn": asn,
+            "as_name": as_name,
+        }
+    )
 
 
 def _normalize_ip_record(record: dict) -> _IPDatabaseRecord:
@@ -1241,6 +1341,10 @@ def get_ip_address_db_record(
     only country, so ``asn`` / ``as_name`` / ``as_domain`` come back None
     for those users.
     """
+    api_record = _ip2location_api_lookup(ip_address)
+    if api_record is not None:
+        return api_record
+
     api_record = _ipinfo_api_lookup(ip_address)
     if api_record is not None:
         return api_record

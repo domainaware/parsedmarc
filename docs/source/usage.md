@@ -215,6 +215,16 @@ The full set of configuration options is:
       Ignored when `offline` is set. The Lite tier is free and has no
       documented monthly request cap; see the IPinfo Lite docs for current
       limits. (env var: `PARSEDMARC_GENERAL_IPINFO_API_TOKEN`)
+  - `ip2location_api` - bool: Use the [IP2Location.io API](https://www.ip2location.io/)
+      for online country and ASN lookups. Default: `false`. This hosted API is
+      separate from the downloadable IP2Location databases. When enabled, it is
+      queried first, and failed lookups fall back to the IPinfo API (if configured)
+      and then the local MMDB. Without a key, requests are limited to 1,000 per
+      day. After a rate-limit or authentication error, the process stops calling
+      IP2Location.io until the configuration is reloaded or the process restarts.
+      Ignored when `offline` is set. (env var: `PARSEDMARC_GENERAL_IP2LOCATION_API`)
+  - `ip2location_api_key` - str: Optional API key for `ip2location_api`, sent as
+      a Bearer token. (env var: `PARSEDMARC_GENERAL_IP2LOCATION_API_KEY`)
   - `offline` - bool: Do not use online queries for geolocation
       or DNS. Also disables automatic downloading of the IP-to-country
       database and reverse DNS map.

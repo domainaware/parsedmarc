@@ -1042,6 +1042,20 @@ def _parse_config(config: ConfigParser, opts):
             logger.warning("[general] ip_db_url is deprecated; rename it to ipinfo_url")
         if "ipinfo_api_token" in general_config:
             opts.ipinfo_api_token = general_config["ipinfo_api_token"]
+        ip2location_enabled = False
+        try:
+            ip2location_enabled = (
+                bool(general_config.getboolean("ip2location_api"))
+                if "ip2location_api" in general_config
+                else False
+            )
+        except ValueError as e:
+            raise ConfigurationError(
+                "[general] ip2location_api must be a boolean"
+            ) from e
+        opts.ip2location_api = ip2location_enabled
+        if "ip2location_api_key" in general_config:
+            opts.ip2location_api_key = general_config["ip2location_api_key"]
         if "always_use_local_files" in general_config:
             opts.always_use_local_files = bool(
                 general_config.getboolean("always_use_local_files")
@@ -2132,6 +2146,9 @@ def _utils_globals_snapshot() -> dict[str, Any]:
         "psl_overrides": list(parsedmarc.utils.psl_overrides),
         "_IP_DB_PATH": parsedmarc.utils._IP_DB_PATH,
         "_IPINFO_API_TOKEN": parsedmarc.utils._IPINFO_API_TOKEN,
+        "_IP2LOCATION_API_ENABLED": parsedmarc.utils._IP2LOCATION_API_ENABLED,
+        "_IP2LOCATION_API_KEY": parsedmarc.utils._IP2LOCATION_API_KEY,
+        "_IP2LOCATION_RATE_LIMITED": parsedmarc.utils._IP2LOCATION_RATE_LIMITED,
     }
 
 
@@ -2150,6 +2167,13 @@ def _restore_utils_globals(snapshot: dict[str, Any]) -> None:
     parsedmarc.utils.psl_overrides[:] = snapshot["psl_overrides"]
     parsedmarc.utils._IP_DB_PATH = snapshot["_IP_DB_PATH"]
     parsedmarc.utils._IPINFO_API_TOKEN = snapshot["_IPINFO_API_TOKEN"]
+    parsedmarc.utils._IP2LOCATION_API_ENABLED = bool(
+        snapshot.get("_IP2LOCATION_API_ENABLED", False)
+    )
+    parsedmarc.utils._IP2LOCATION_API_KEY = snapshot.get("_IP2LOCATION_API_KEY")
+    parsedmarc.utils._IP2LOCATION_RATE_LIMITED = bool(
+        snapshot.get("_IP2LOCATION_RATE_LIMITED", False)
+    )
 
 
 def _build_output_clients(opts, clients, index_prefix_domain_map=None):
@@ -3474,6 +3498,8 @@ def _main():
         ip_db_path=None,
         ipinfo_url=None,
         ipinfo_api_token=None,
+        ip2location_api=False,
+        ip2location_api_key=None,
         always_use_local_files=False,
         reverse_dns_map_path=None,
         reverse_dns_map_url=None,
@@ -3590,6 +3616,11 @@ def _main():
         except InvalidIPinfoAPIKey as e:
             logger.critical(str(e))
             sys.exit(1)
+
+    parsedmarc.utils.configure_ip2location_api(
+        opts.ip2location_api and not opts.offline,
+        opts.ip2location_api_key,
+    )
 
     load_psl_overrides(
         always_use_local_file=opts.always_use_local_files,
@@ -4347,6 +4378,11 @@ def _main():
                 except InvalidIPinfoAPIKey as e:
                     logger.critical(str(e))
                     sys.exit(1)
+                parsedmarc.utils.configure_ip2location_api(
+                    getattr(new_opts, "ip2location_api", False)
+                    and not new_opts.offline,
+                    getattr(new_opts, "ip2location_api_key", None),
+                )
             except Exception:
                 # Rollback. Everything phase 1 wrote in this process is
                 # covered by the two snapshots -- the search backends'
