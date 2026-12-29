@@ -1,0 +1,49 @@
+{
+    "organization-name":"Reporter Example",
+    "date-range":{
+       "start-datetime":"2024-06-01T00:00:00Z",
+       "end-datetime":"2024-06-01T23:59:59Z"
+    },
+    "contact-info":"smtp-tls-reporting@reporter.example",
+    "report-id":"2024-06-01T00:00:00Z_example.com_two_policies",
+    "policies":[
+       {
+          "policy":{
+             "policy-type":"sts",
+             "policy-string":[
+                "version: STSv1",
+                "mode: enforce",
+                "mx: *.mail.example.com",
+                "max_age: 86400"
+             ],
+             "policy-domain":"example.com",
+             "mx-host":[
+                "*.mail.example.com"
+             ]
+          },
+          "summary":{
+             "total-successful-session-count":120,
+             "total-failure-session-count":0
+          }
+       },
+       {
+          "policy":{
+             "policy-type":"no-policy-found",
+             "policy-domain":"example.com"
+          },
+          "summary":{
+             "total-successful-session-count":7,
+             "total-failure-session-count":2
+          },
+          "failure-details":[
+             {
+                "result-type":"starttls-not-supported",
+                "sending-mta-ip":"198.51.100.25",
+                "receiving-ip":"203.0.113.10",
+                "receiving-mx-hostname":"mx1.mail.example.com",
+                "failed-session-count":2
+             }
+          ]
+       }
+    ]
+}
