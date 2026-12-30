@@ -59,6 +59,7 @@ from parsedmarc.types import (
     SMTPTLSReport,
 )
 from tests.timing import budget
+from tests.tzutil import force_tz
 
 # Detect if running in GitHub Actions to skip DNS lookups
 OFFLINE_MODE = os.environ.get("GITHUB_ACTIONS", "false").lower() == "true"
@@ -4259,6 +4260,27 @@ Test body"""
             report_str, self._make_sample(), self._default_msg_date(), offline=True
         )
         self.assertIsNone(report["version"])
+
+    @unittest.skipUnless(hasattr(time, "tzset"), "requires POSIX time.tzset()")
+    def testArrivalDateUtcDoesNotDependOnTheHostTimeZone(self):
+        """arrival_date_utc of a date whose offset is -0000 or a zone name
+        was shifted by the UTC offset of the host. The EDT date is the one
+        in the example report of RFC 5965 Appendix B.2."""
+        for arrival_date, expected in (
+            ("Mon, 1 Jan 2024 00:00:00 -0000", "2024-01-01 00:00:00"),
+            ("Thu, 8 Mar 2005 14:00:00 EDT", "2005-03-08 18:00:00"),
+        ):
+            for tz in ("UTC", "Europe/Warsaw", "America/New_York"):
+                with self.subTest(arrival_date=arrival_date, tz=tz):
+                    force_tz(self, tz)
+                    report = parsedmarc.parse_failure_report(
+                        self._make_feedback_report(**{"Arrival-Date": arrival_date}),
+                        self._make_sample(),
+                        self._default_msg_date(),
+                        offline=True,
+                    )
+                    self.assertEqual(report["arrival_date"], arrival_date)
+                    self.assertEqual(report["arrival_date_utc"], expected)
 
     def testOverlongArrivalDateIsInvalidFailureReport(self):
         """An Arrival-Date too long to be a date is an InvalidFailureReport

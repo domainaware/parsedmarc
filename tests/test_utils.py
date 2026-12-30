@@ -1151,6 +1151,38 @@ class TestTimestampAssumeUtc(unittest.TestCase):
         )
         self.assertEqual(int(dt.timestamp()), self.TRUE_EPOCH)
 
+    def testNegativeZeroOffsetIsUtc(self):
+        """RFC 5322 §3.3: -0000 also indicates Universal Time"""
+        dt = parsedmarc.utils.human_timestamp_to_datetime(
+            "Mon, 15 Jan 2024 12:00:00 -0000"
+        )
+        self.assertEqual(dt.tzinfo, timezone.utc)
+        self.assertEqual(int(dt.timestamp()), self.TRUE_EPOCH)
+
+    def testZoneNamesOfRfc5322(self):
+        """RFC 5322 §4.3 gives these names a fixed offset"""
+        for date in (
+            "Mon, 15 Jan 2024 12:00:00 UT",
+            "Mon, 15 Jan 2024 12:00:00 GMT",
+            "Mon, 15 Jan 2024 08:00:00 EDT",
+            "Mon, 15 Jan 2024 07:00:00 EST",
+            "Mon, 15 Jan 2024 07:00:00 CDT",
+            "Mon, 15 Jan 2024 06:00:00 CST",
+            "Mon, 15 Jan 2024 06:00:00 MDT",
+            "Mon, 15 Jan 2024 05:00:00 MST",
+            "Mon, 15 Jan 2024 05:00:00 PDT",
+            "Mon, 15 Jan 2024 04:00:00 PST",
+        ):
+            with self.subTest(date=date):
+                dt = parsedmarc.utils.human_timestamp_to_datetime(date)
+                self.assertEqual(int(dt.timestamp()), self.TRUE_EPOCH)
+
+    def testNegativeZeroOffsetInCommentIsIgnored(self):
+        dt = parsedmarc.utils.human_timestamp_to_datetime(
+            "Mon, 15 Jan 2024 13:00:00 +0100 (not -0000)"
+        )
+        self.assertEqual(int(dt.timestamp()), self.TRUE_EPOCH)
+
 
 class TestTimestampLengthGuard(unittest.TestCase):
     """``human_timestamp_to_datetime`` refuses a string too long to be a date.

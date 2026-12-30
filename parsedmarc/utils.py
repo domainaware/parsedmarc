@@ -660,12 +660,30 @@ def _strip_comments(value: str) -> str:
 # so a longer string is refused unparsed.
 MAX_TIMESTAMP_LENGTH = 128
 
+# The zone names RFC 5322 §4.3 defines besides GMT, as seconds east of UTC.
+# dateutil knows only UTC, GMT and Z. It drops any other name, which leaves
+# the timestamp without an offset, to be read as local time.
+_RFC_5322_ZONES = {
+    "UT": 0,
+    "EDT": -4 * 3600,
+    "EST": -5 * 3600,
+    "CDT": -5 * 3600,
+    "CST": -6 * 3600,
+    "MDT": -6 * 3600,
+    "MST": -7 * 3600,
+    "PDT": -7 * 3600,
+    "PST": -8 * 3600,
+}
+
 
 def human_timestamp_to_datetime(
     human_timestamp: str, *, to_utc: bool = False, assume_utc: bool = False
 ) -> datetime:
     """
     Converts a human-readable timestamp into a Python ``datetime`` object
+
+    The offset ``-0000`` is UTC (RFC 5322 §3.3), and the zone names RFC 5322
+    §4.3 lists, such as ``EST``, have the offset it gives them.
 
     Args:
         human_timestamp (str): A timestamp string
@@ -685,12 +703,15 @@ def human_timestamp_to_datetime(
             removed, or is not a date
     """
 
-    human_timestamp = human_timestamp.replace("-0000", "")
-    human_timestamp = _strip_comments(human_timestamp).strip()
+    human_timestamp = _strip_comments(human_timestamp)
+    if "-0000" in human_timestamp:
+        human_timestamp = human_timestamp.replace("-0000", "")
+        assume_utc = True
+    human_timestamp = human_timestamp.strip()
     if len(human_timestamp) > MAX_TIMESTAMP_LENGTH:
         raise ValueError(f"Timestamp is longer than {MAX_TIMESTAMP_LENGTH} characters")
 
-    dt = parse_date(human_timestamp)
+    dt = parse_date(human_timestamp, tzinfos=_RFC_5322_ZONES)
     if assume_utc and dt.tzinfo is None:
         dt = dt.replace(tzinfo=timezone.utc)
     return dt.astimezone(timezone.utc) if to_utc else dt
