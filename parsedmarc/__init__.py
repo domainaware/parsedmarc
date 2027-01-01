@@ -106,6 +106,10 @@ logger.debug(f"parsedmarc v{__version__}")
 # before the CR, so the value must exclude the line ending explicitly rather
 # than relying on ``.`` — otherwise every field value keeps a trailing CR.
 feedback_report_regex = re.compile(r"^([\w\-]+): ([^\r\n]+)\r?$", re.MULTILINE)
+# A feedback report field may be folded like an email header field (RFC 5965
+# §3, RFC 5322 §2.2.3): a line break followed by a space or tab continues the
+# value. The line break and indentation become one space.
+feedback_report_fold_regex = re.compile(r"\r?\n[ \t]+")
 xml_header_regex = re.compile(r"^<\?xml .*?>", re.MULTILINE)
 # Every pattern here runs on attacker-controlled input; the next two were
 # rewritten to match in linear time (GHSA-4h9r-c435-j834, GHSA-7grx-mj6g-qxmc):
@@ -2621,10 +2625,12 @@ def parse_failure_report(
 
     try:
         parsed_report: dict[str, Any] = {}
-        report_values = feedback_report_regex.findall(feedback_report)
+        report_values = feedback_report_regex.findall(
+            feedback_report_fold_regex.sub(" ", feedback_report)
+        )
         for report_value in report_values:
             key = report_value[0].lower().replace("-", "_")
-            parsed_report[key] = report_value[1]
+            parsed_report[key] = report_value[1].strip()
 
         if "arrival_date" not in parsed_report:
             if msg_date is None:

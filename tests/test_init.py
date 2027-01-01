@@ -4473,6 +4473,112 @@ Test body"""
                 offline=True,
             )
 
+    def testFoldedFieldsAreReadWhole(self):
+        """A field folded over several lines keeps its whole value.
+
+        RFC 5965 section 3 formats feedback report fields according to the
+        ABNF of email header fields, which RFC 5322 section 2.2.3 allows to
+        be folded before a space or tab. The value is the one in the example
+        report of RFC 6591 Appendix B, which is folded as in the first case;
+        only its first line used to be kept. A value that starts on the
+        continuation line used to be treated as a missing field. The last
+        case has a line of only whitespace after the value."""
+        value = (
+            "mta1011.mail.tp2.receiver.example; "
+            "dkim=fail (bodyhash) header.d=sender.example"
+        )
+        for newline in ("\n", "\r\n"):
+            for folded in (
+                " " + value.replace("; ", f";{newline} "),
+                " " + value.replace("; ", f";{newline}\t"),
+                f"{newline} {value}",
+                f" {newline} {value}",
+                f" {value}{newline} ",
+            ):
+                with self.subTest(folded=folded):
+                    report_str = self._make_feedback_report(
+                        **{
+                            "Authentication-Results": "RESULTS",
+                            "Delivery-Result": "spam",
+                        }
+                    ).replace("\n", newline)
+                    report_str = report_str.replace(" RESULTS", folded)
+                    report = parsedmarc.parse_failure_report(
+                        report_str,
+                        self._make_sample(),
+                        self._default_msg_date(),
+                        offline=True,
+                    )
+                    self.assertEqual(report["authentication_results"], value)
+                    self.assertEqual(report["delivery_result"], "spam")
+
+    def testFoldedSourceIPIsRead(self):
+        """A Source-IP folded before its value (RFC 5322 section 2.2.3), or
+        followed by a line of only whitespace, gives the bare address. A
+        value on the continuation line used to raise InvalidFailureReport,
+        because the field was treated as missing."""
+        for folded in (
+            "\r\n 203.0.113.1",
+            " \r\n 203.0.113.1",
+            " \r\n\t203.0.113.1",
+            " 203.0.113.1\r\n ",
+        ):
+            with self.subTest(folded=folded):
+                report_str = self._make_feedback_report().replace(
+                    "Source-IP: 203.0.113.1", f"Source-IP:{folded}"
+                )
+                self.assertIn(folded, report_str)
+                report = parsedmarc.parse_failure_report(
+                    report_str,
+                    self._make_sample(),
+                    self._default_msg_date(),
+                    offline=True,
+                )
+                self.assertEqual(report["source"]["ip_address"], "203.0.113.1")
+
+    def testFoldedFieldsAreJoinedQuickly(self):
+        """Joining folded lines takes linear time on hostile input: 1 MB of
+        line breaks with no continuation line after them, a 200,000-character
+        whitespace run, and 300,000 continuation lines.
+
+        The pattern is new, so there is no old timing to compare with. It
+        took 0.17 s, 0.5 ms and 0.3 s on these inputs. The 10 s bound is
+        there to catch a later change that makes it backtrack."""
+        for name, hostile, expected in (
+            ("line breaks", "a" + "\r\n" * 500_000, "a"),
+            ("whitespace run", "a\r\n" + " " * 200_000 + "b", "a b"),
+            ("continuation lines", "a" + "\r\n b" * 300_000, "a" + " b" * 300_000),
+        ):
+            with self.subTest(name):
+                report_str = self._make_feedback_report(
+                    **{"Authentication-Results": hostile}
+                )
+                limit = budget(10)
+                start = time.perf_counter()
+                report = parsedmarc.parse_failure_report(
+                    report_str,
+                    self._make_sample(),
+                    self._default_msg_date(),
+                    offline=True,
+                )
+                self.assertLess(time.perf_counter() - start, limit)
+                # assertTrue, so that a failure does not print 600 KB
+                self.assertTrue(report["authentication_results"] == expected)
+
+    def testFoldedFieldInReportEmail(self):
+        """A folded field (RFC 5322 section 2.2.3) of an emailed failure
+        report keeps its whole value"""
+        message = build_failure_report_email(
+            feedback_report=FEEDBACK_REPORT_HEADERS.replace(
+                "mx.example.com; dmarc=fail", "mx.example.com;\r\n\tdmarc=fail"
+            )
+        )
+        result = parsedmarc.parse_report_email(message, offline=True)
+        assert result["report_type"] == "failure"
+        self.assertEqual(
+            result["report"]["authentication_results"], "mx.example.com; dmarc=fail"
+        )
+
 
 class TestSmtpTlsReportErrors(unittest.TestCase):
     """Tests for SMTP TLS report error handling"""
