@@ -211,8 +211,9 @@ A proof of concept must start at one of these:
 
 - A message in a monitored mailbox: `get_dmarc_reports_from_mailbox()` and `watch_inbox()` (IMAP, Microsoft Graph, Gmail API, Maildir).
 - A report file or mbox file given to the `parsedmarc` CLI, or to `parse_report_file()` or `get_dmarc_reports_from_mbox()`.
-- In the CLI, reports from either source then go through `process_reports()` (nested in `cli.py:_main()`), which sends them to every configured output.
 - The library parsers: `parse_report_email()`, `parse_aggregate_report_xml()`, `parse_failure_report()` and `parse_smtp_tls_report_json()`.
+
+In the CLI, reports from the mailbox and from files then go through `process_reports()` (nested in `cli.py:_main()`), which sends them to every configured output.
 
 ### Supported versions
 
@@ -220,21 +221,22 @@ See `SECURITY.md`: the latest release and `master` get fixes, and nothing is bac
 
 ### Limits and guards worth knowing
 
-Check these before concluding that a path is open:
+Check these before concluding that a path is open. Several are off by default or cover only some input paths: confirm each default in `docs/source/usage.md` and each guard's coverage in the code before relying on it.
 
-- **Decompression:** `MAX_DECOMPRESSED_REPORT_SIZE` (32 MiB) in `parsedmarc/__init__.py`.
-- **XML:** `MAX_XML_DEPTH`, `MAX_XML_NODES` and `MAX_XML_TAG_LENGTH` in `parsedmarc/constants.py`. A DOCTYPE declaration is rejected.
+- **Decompression:** `MAX_DECOMPRESSED_REPORT_SIZE` in `parsedmarc/__init__.py`.
+- **XML:** `MAX_XML_DEPTH`, `MAX_XML_NODES` and `MAX_XML_TAG_LENGTH` in `parsedmarc/constants.py`, and the DOCTYPE check (`_NoDoctypeExpat`) in `parsedmarc/__init__.py`.
 - **Report dates and normalization:** `MAX_REPORT_SPAN_DAYS`, `MAX_REPORT_FUTURE_DAYS`, `MAX_INDEXES_PER_REPORT` and `MAX_NORMALIZED_RECORDS` in `parsedmarc/constants.py`.
 - **Reverse DNS time per report:** `MAX_FAILED_REVERSE_DNS_SECONDS_PER_REPORT` and `MAX_REVERSE_DNS_SECONDS_PER_REPORT` in `parsedmarc/constants.py`.
 - **Message counts:** `MAX_MESSAGE_COUNT` in `parsedmarc/constants.py`.
-- **Email structure:** limits in mailsuite, the co-maintained sibling package that parses the mail, plus `[general] parse_timeout`, which is off by default (`0` means no limit).
-- **Messages that crash the parser:** `MAX_PARSE_ATTEMPTS` in `parsedmarc/attempts.py`, recorded in `[mailbox] attempts_file`. Opt-in: the file is unset by default, so the cap is not enforced unless the operator sets it.
-- **Batches whose outputs fail:** `[mailbox] max_unsaved_retries` (default 2), after which the batch's messages move to `<archive_folder>/Unsaved` (`Archive/Unsaved` by default) in watch mode. The retry count is kept in memory, so in one-shot mode they stay in the reports folder and are retried on every run, unless `max_unsaved_retries` is `0`, which moves them at once.
-- **Per-output size and value guards:**
+- **Email structure:** the limits in mailsuite, the co-maintained sibling package that parses the mail.
+- **Parse time:** `[general] parse_timeout`.
+- **Messages that crash the parser:** `MAX_PARSE_ATTEMPTS` in `parsedmarc/attempts.py` and `[mailbox] attempts_file`.
+- **Batches whose outputs fail:** `[mailbox] max_unsaved_retries` and `[general] fail_on_output_error`.
+- **Per-output guards:**
   - Log Analytics: `MAX_UPLOAD_ITEM_BYTES` in `parsedmarc/loganalytics.py`.
   - S3: `_MAX_KEY_LENGTH` and `_MAX_METADATA_VALUE_LENGTH` in `parsedmarc/s3.py`.
-  - PostgreSQL: a rejected value is logged and that report is skipped, unless `[general] fail_on_output_error` is set, in which case it counts as an output error and holds the batch.
-  - Elasticsearch and OpenSearch: the mappings parsedmarc installs when it creates an index turn date detection off and declare the date fields, so a string a sender chooses cannot turn a field into a date for later reports, and map failure-sample headers with `"dynamic": false`, indexing only the fixed list in `_FAILURE_SAMPLE_INDEXED_HEADERS`, so invented header names cannot use up the index's field limit (both GHSA-qpcg-29vr-jwm3). Other fields stay dynamically mapped, and `MAX_INDEXES_PER_REPORT` above caps the indexes one report can create.
+  - PostgreSQL: `PostgreSQLRejectedReport` in `parsedmarc/postgres.py` and its handlers in `parsedmarc/cli.py`.
+  - Elasticsearch and OpenSearch: `_AGGREGATE_MAPPINGS`, `_FAILURE_MAPPINGS` and `_SMTP_TLS_MAPPINGS` in `parsedmarc/elastic.py` and `parsedmarc/opensearch.py`, with `create_indexes()` and `create_data_streams()`, which install them.
 - **Regular expressions:** see "Regular expressions on untrusted input" above.
 
 ### Earlier advisories
