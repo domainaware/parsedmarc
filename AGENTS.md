@@ -225,10 +225,12 @@ Check these before concluding that a path is open. Several are off by default or
 
 - **Decompression:** `MAX_DECOMPRESSED_REPORT_SIZE` in `parsedmarc/__init__.py`.
 - **XML:** `MAX_XML_DEPTH`, `MAX_XML_NODES` and `MAX_XML_TAG_LENGTH` in `parsedmarc/constants.py`, and the DOCTYPE check (`_NoDoctypeExpat`) in `parsedmarc/__init__.py`.
-- **Report dates and normalization:** `MAX_REPORT_SPAN_DAYS`, `MAX_REPORT_FUTURE_DAYS`, `MAX_INDEXES_PER_REPORT` and `MAX_NORMALIZED_RECORDS` in `parsedmarc/constants.py`.
+- **Report dates and normalization:** `MAX_REPORT_SPAN_DAYS`, `MAX_REPORT_FUTURE_DAYS`, `MAX_INDEXES_PER_REPORT` and `MAX_NORMALIZED_RECORDS` in `parsedmarc/constants.py`, and `MAX_TIMESTAMP_LENGTH` in `parsedmarc/utils.py`.
+- **Seen aggregate report IDs:** `SeenReportCache` and `_new_seen_aggregate_report_ids()` in `parsedmarc/config.py`.
+- **Failure sample file names:** `get_filename_safe_string()` in `parsedmarc/utils.py`.
 - **Reverse DNS time per report:** `MAX_FAILED_REVERSE_DNS_SECONDS_PER_REPORT` and `MAX_REVERSE_DNS_SECONDS_PER_REPORT` in `parsedmarc/constants.py`.
 - **Message counts:** `MAX_MESSAGE_COUNT` in `parsedmarc/constants.py`.
-- **Email structure:** the limits in mailsuite, the co-maintained sibling package that parses the mail.
+- **Email structure:** `check_message_limits()` and its `MAX_*` constants in `mailsuite.utils` (mailsuite is the co-maintained sibling package that parses the mail).
 - **Parse time:** `[general] parse_timeout`.
 - **Messages that crash the parser:** `MAX_PARSE_ATTEMPTS` in `parsedmarc/attempts.py` and `[mailbox] attempts_file`.
 - **Batches whose outputs fail:** `[mailbox] max_unsaved_retries` and `[general] fail_on_output_error`.
@@ -272,7 +274,7 @@ These are the published ones, with their class. Use the list to spot duplicates 
 
 - **Proof-of-concept directory:** `/tmp/parsedmarc-poc/`, outside the repository. Never commit a proof of concept. Write your own fixtures rather than running a script taken from a report.
 - **Confirming that the working tree is under test:** run from the repo root with `PYTHONPATH=.`, and check that `python -c "import parsedmarc; print(parsedmarc.__file__)"` prints a path inside this checkout. Local venvs have lagged behind CI's dependency versions, so record the versions of mailsuite, mail-parser and xmltodict.
-- **Network-free runs:** set `GITHUB_ACTIONS=true` or pass `offline=True` to skip DNS. For reverse DNS timing, use the TEST-NET nameserver `192.0.2.1`, which never answers.
+- **Network-free runs:** pass `offline=True` to the library functions, or set `[general] offline = True` (`--offline`) for the CLI, to skip DNS and geolocation queries. `GITHUB_ACTIONS=true` affects only the test suite; the package does not read it. For reverse DNS timing, use the TEST-NET nameserver `192.0.2.1`, which never answers.
 - **Advisory fork naming:** `domainaware/parsedmarc-ghsa-*`, the temporary private fork GitHub creates from an advisory. Copilot cannot review there; use the Opus review loop in `CLAUDE.md`.
 
 ## Local dev secrets
