@@ -209,8 +209,9 @@ The `vuln-intake`, `vuln-analyst` and `vuln-validator` agents read this section 
 
 A proof of concept must start at one of these:
 
-- A message in a monitored mailbox: `get_dmarc_reports_from_mailbox()` and `watch_inbox()` (IMAP, Microsoft Graph, Gmail API, Maildir) and `get_dmarc_reports_from_mbox()`, then `process_reports()` in `cli.py`, which sends the parsed reports to every configured output.
-- A report file given to the `parsedmarc` CLI, or to `parse_report_file()`.
+- A message in a monitored mailbox: `get_dmarc_reports_from_mailbox()` and `watch_inbox()` (IMAP, Microsoft Graph, Gmail API, Maildir).
+- A report file or mbox file given to the `parsedmarc` CLI, or to `parse_report_file()` or `get_dmarc_reports_from_mbox()`.
+- In the CLI, reports from either source then go through `process_reports()` (nested in `cli.py:_main()`), which sends them to every configured output.
 - The library parsers: `parse_report_email()`, `parse_aggregate_report_xml()`, `parse_failure_report()` and `parse_smtp_tls_report_json()`.
 
 ### Supported versions
@@ -226,14 +227,14 @@ Check these before concluding that a path is open:
 - **Report dates and normalization:** `MAX_REPORT_SPAN_DAYS`, `MAX_REPORT_FUTURE_DAYS`, `MAX_INDEXES_PER_REPORT` and `MAX_NORMALIZED_RECORDS` in `parsedmarc/constants.py`.
 - **Reverse DNS time per report:** `MAX_FAILED_REVERSE_DNS_SECONDS_PER_REPORT` and `MAX_REVERSE_DNS_SECONDS_PER_REPORT` in `parsedmarc/constants.py`.
 - **Message counts:** `MAX_MESSAGE_COUNT` in `parsedmarc/constants.py`.
-- **Email structure:** limits in mailsuite, the co-maintained sibling package that parses the mail, plus `[general] parse_timeout`.
-- **Messages that crash the parser:** `MAX_PARSE_ATTEMPTS` in `parsedmarc/attempts.py`, recorded in `[mailbox] attempts_file`.
-- **Batches whose outputs fail:** `[mailbox] max_unsaved_retries` (default 2), after which the batch moves to `Archive/Unsaved` in watch mode. In one-shot mode the batch stays in the inbox.
+- **Email structure:** limits in mailsuite, the co-maintained sibling package that parses the mail, plus `[general] parse_timeout`, which is off by default (`0` means no limit).
+- **Messages that crash the parser:** `MAX_PARSE_ATTEMPTS` in `parsedmarc/attempts.py`, recorded in `[mailbox] attempts_file`. Opt-in: the file is unset by default, so the cap is not enforced unless the operator sets it.
+- **Batches whose outputs fail:** `[mailbox] max_unsaved_retries` (default 2), after which the batch's messages move to `<archive_folder>/Unsaved` (`Archive/Unsaved` by default) in watch mode. The retry count is kept in memory, so in one-shot mode they stay in the reports folder and are retried on every run, unless `max_unsaved_retries` is `0`, which moves them at once.
 - **Per-output size and value guards:**
-  - Log Analytics: `MAX_UPLOAD_ITEM_BYTES`.
-  - S3: `_MAX_KEY_LENGTH` and `_MAX_METADATA_VALUE_LENGTH`.
-  - PostgreSQL: a rejected value is logged and that report is skipped, unless `fail_on_output_error` is set, in which case it counts as an output error and holds the batch.
-  - Elasticsearch and OpenSearch: the mappings parsedmarc installs when it creates an index turn date detection off and declare the date fields, so a string a sender chooses cannot turn a field into a date for later reports (GHSA-qpcg-29vr-jwm3; other fields stay dynamically mapped); `MAX_INDEXES_PER_REPORT` above caps the indexes one report can create.
+  - Log Analytics: `MAX_UPLOAD_ITEM_BYTES` in `parsedmarc/loganalytics.py`.
+  - S3: `_MAX_KEY_LENGTH` and `_MAX_METADATA_VALUE_LENGTH` in `parsedmarc/s3.py`.
+  - PostgreSQL: a rejected value is logged and that report is skipped, unless `[general] fail_on_output_error` is set, in which case it counts as an output error and holds the batch.
+  - Elasticsearch and OpenSearch: the mappings parsedmarc installs when it creates an index turn date detection off and declare the date fields, so a string a sender chooses cannot turn a field into a date for later reports, and map failure-sample headers with `"dynamic": false`, indexing only the fixed list in `_FAILURE_SAMPLE_INDEXED_HEADERS`, so invented header names cannot use up the index's field limit (both GHSA-qpcg-29vr-jwm3). Other fields stay dynamically mapped, and `MAX_INDEXES_PER_REPORT` above caps the indexes one report can create.
 - **Regular expressions:** see "Regular expressions on untrusted input" above.
 
 ### Earlier advisories
