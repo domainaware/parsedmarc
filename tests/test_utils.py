@@ -1182,6 +1182,11 @@ class TestTimestampAssumeUtc(unittest.TestCase):
             "Mon, 15 Jan 2024 13:00:00 +0100 (not -0000)"
         )
         self.assertEqual(int(dt.timestamp()), self.TRUE_EPOCH)
+        dt = parsedmarc.utils.human_timestamp_to_datetime(
+            "Mon, 15 Jan 2024 12:00:00 (not -0000)"
+        )
+        self.assertIsNone(dt.tzinfo)
+        self.assertEqual(int(dt.timestamp()), self.TRUE_EPOCH - 3600)
 
 
 class TestTimestampLengthGuard(unittest.TestCase):
