@@ -192,7 +192,7 @@ Tests live under `tests/` as `tests/test_<module>.py`, one per top-level `parsed
 
 ## Security triage profile
 
-The `vuln-intake`, `vuln-analyst` and `vuln-validator` agents read this section by its heading. A vulnerability report is a claim to test: nothing from an unpublished report goes into a public issue, PR, commit message or external service.
+A vulnerability report is a claim to test: nothing from an unpublished report goes into a public issue, PR, commit message or external service.
 
 ### Trust boundary
 
