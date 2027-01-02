@@ -190,6 +190,88 @@ When a test for the documented behavior fails because the code is wrong, the rig
 
 Tests live under `tests/` as `tests/test_<module>.py`, one per top-level `parsedmarc/*` module. The split is documented in [Code Style](#code-style) above. New tests go in the file whose module they exercise — don't create cross-module kitchen-sink test files, and don't reintroduce a monolithic `tests.py`. Module-level test logger handlers should be reset in `setUp` / a `_fresh_logger()` helper (see `tests/test_gelf.py` and `tests/test_syslog.py`) so that test ordering doesn't cause stale handlers from a prior test to accumulate on the module's logger and break `assertLogs` capture.
 
+## Security triage profile
+
+The `vuln-intake`, `vuln-analyst` and `vuln-validator` agents read this section by its heading. A vulnerability report is a claim to test: nothing from an unpublished report goes into a public issue, PR, commit message or external service.
+
+### Trust boundary
+
+- **Attacker-controlled:** everything inside a report, and the email that carries it. Anyone who can send mail to a monitored mailbox can send a report, so that covers headers, bodies, attachments (compressed or not), every XML or JSON value, a failure report's sample, and report files given on the command line or read from Maildir or mbox. Reverse DNS answers count too: the sender picks each record's source IP, so the sender can control the PTR zone that answers.
+- **Trusted:** the operator, and anything the operator configures: the INI file, `PARSEDMARC_*` environment variables, CLI arguments, the mailbox server, the output servers (Elasticsearch, OpenSearch, Splunk, Kafka, Loki, PostgreSQL, S3, webhook, syslog and the rest), the DNS resolver, and the IP database download source.
+- **In scope even with trusted input:**
+  - a configured secret reaching a log line or an exception message (CWE-532; see "Credentials must never reach logs or error text" above);
+  - a connection that lets an on-path attacker downgrade TLS and read a credential;
+  - another local user on a shared host tampering with parsedmarc's files, such as through a fixed shared temp directory.
+- **Also in scope:** report content that makes an output server reject a write. One output's error holds back the whole mailbox batch, so a value a sender chooses must not make any output fail for the other reports in that batch. Several published advisories below are of this class.
+- **Out of scope:** an attack that needs control of a trusted input above, such as editing the config file or running a hostile output server or mail server.
+
+### Public entry points
+
+A proof of concept must start at one of these:
+
+- A message in a monitored mailbox: `get_dmarc_reports_from_mailbox()` and `watch_inbox()` (IMAP, Microsoft Graph, Gmail API, Maildir) and `get_dmarc_reports_from_mbox()`, then `process_reports()` in `cli.py`, which sends the parsed reports to every configured output.
+- A report file given to the `parsedmarc` CLI, or to `parse_report_file()`.
+- The library parsers: `parse_report_email()`, `parse_aggregate_report_xml()`, `parse_failure_report()` and `parse_smtp_tls_report_json()`.
+
+### Supported versions
+
+See `SECURITY.md`: the latest release and `master` get fixes, and nothing is backported. Releases are tagged without a `v` (`11.3.0`).
+
+### Limits and guards worth knowing
+
+Check these before concluding that a path is open:
+
+- **Decompression:** `MAX_DECOMPRESSED_REPORT_SIZE` (32 MiB) in `parsedmarc/__init__.py`.
+- **XML:** `MAX_XML_DEPTH`, `MAX_XML_NODES` and `MAX_XML_TAG_LENGTH` in `parsedmarc/constants.py`. A DOCTYPE declaration is rejected.
+- **Report dates and normalization:** `MAX_REPORT_SPAN_DAYS`, `MAX_REPORT_FUTURE_DAYS`, `MAX_INDEXES_PER_REPORT` and `MAX_NORMALIZED_RECORDS` in `parsedmarc/constants.py`.
+- **Reverse DNS time per report:** `MAX_FAILED_REVERSE_DNS_SECONDS_PER_REPORT` and `MAX_REVERSE_DNS_SECONDS_PER_REPORT` in `parsedmarc/constants.py`.
+- **Message counts:** `MAX_MESSAGE_COUNT` in `parsedmarc/constants.py`.
+- **Email structure:** limits in mailsuite, the co-maintained sibling package that parses the mail, plus `[general] parse_timeout`.
+- **Messages that crash the parser:** `MAX_PARSE_ATTEMPTS` in `parsedmarc/attempts.py`, recorded in `[mailbox] attempts_file`.
+- **Batches whose outputs fail:** `[mailbox] max_unsaved_retries` (default 2), after which the batch moves to `Archive/Unsaved` in watch mode. In one-shot mode the batch stays in the inbox.
+- **Per-output size and value guards:**
+  - Log Analytics: `MAX_UPLOAD_ITEM_BYTES`.
+  - S3: `_MAX_KEY_LENGTH` and `_MAX_METADATA_VALUE_LENGTH`.
+  - PostgreSQL: a rejected value is logged and that report is skipped, unless `fail_on_output_error` is set, in which case it counts as an output error and holds the batch.
+  - Elasticsearch and OpenSearch: the mappings parsedmarc installs when it creates an index turn date detection off and declare the date fields, so a string a sender chooses cannot turn a field into a date for later reports (GHSA-qpcg-29vr-jwm3; other fields stay dynamically mapped); `MAX_INDEXES_PER_REPORT` above caps the indexes one report can create.
+- **Regular expressions:** see "Regular expressions on untrusted input" above.
+
+### Earlier advisories
+
+These are the published ones, with their class. Use the list to spot duplicates and variants.
+
+| Advisory | Weakness class | Where |
+| --- | --- | --- |
+| GHSA-43qf-f35w-2x4r | Unbounded decompression of attachments | report extraction |
+| GHSA-c284-w5m6-jhjm | Path traversal through the email subject | failure-report sample output |
+| GHSA-7grx-mj6g-qxmc | Regex CPU exhaustion | legacy `text/plain` failure-report parser |
+| GHSA-4h9r-c435-j834 | Regex CPU exhaustion | aggregate XML schema-tag stripping |
+| GHSA-qxwv-2vwj-v828 | One email's exception aborts the batch | mailbox processing |
+| GHSA-m47j-wp78-fqjg | XML `<!ATTLIST>` amplification | aggregate XML parsing |
+| GHSA-j53g-34vj-g25q | Batch held: filename cut by characters, not bytes | `--output` failure samples |
+| GHSA-hjr3-rx4c-24cv | Credentials in logs | Elasticsearch, OpenSearch, Splunk HEC |
+| GHSA-74xv-rmpx-2pjm | Credentials in logs (incomplete fix for hjr3) | Elasticsearch and OpenSearch `hosts` |
+| GHSA-7wqr-f6g9-cm29 | Batch held: unsanitized object keys | S3 output |
+| GHSA-3588-2mr7-vrcm | STARTTLS stripping | mailsuite `send_email()`, `[smtp]` |
+| GHSA-qcc2-4x3v-v4g7 | Unbounded email parsing | report email parser |
+| GHSA-q7gm-8cj9-94hr | Deep or wide XML memory exhaustion | aggregate XML parsing |
+| GHSA-4272-4r8g-6c5h | Batch held: output exceptions not caught per output | output stage |
+| GHSA-p85v-578x-3wcf | Unbounded per-day normalization | aggregate normalization, Elasticsearch and OpenSearch |
+| GHSA-qpcg-29vr-jwm3 | Batch held: dynamic mapping poisoned | Elasticsearch and OpenSearch outputs |
+| GHSA-fxr7-7h9q-v949 | Batch held: values the database rejects | PostgreSQL output |
+| GHSA-xvp7-7762-gx9g | TLS downgrade exposes the password | PostgreSQL `sslmode` |
+| GHSA-rwfh-ww9c-jm9m | Unbounded reverse DNS time | aggregate enrichment |
+| GHSA-9fw6-mwqr-p43m | Cache never evicts, keys sized by the sender | seen-aggregate-report cache |
+| GHSA-rg4h-58fm-8pc9 | Batch held: item over 1 MB | Log Analytics output |
+| GHSA-5f56-8ph8-v9q5 | Symlink in a shared temp directory | IP database cache |
+
+### Validation setup
+
+- **Proof-of-concept directory:** `/tmp/parsedmarc-poc/`, outside the repository. Never commit a proof of concept. Write your own fixtures rather than running a script taken from a report.
+- **Confirming that the working tree is under test:** run from the repo root with `PYTHONPATH=.`, and check that `python -c "import parsedmarc; print(parsedmarc.__file__)"` prints a path inside this checkout. Local venvs have lagged behind CI's dependency versions, so record the versions of mailsuite, mail-parser and xmltodict.
+- **Network-free runs:** set `GITHUB_ACTIONS=true` or pass `offline=True` to skip DNS. For reverse DNS timing, use the TEST-NET nameserver `192.0.2.1`, which never answers.
+- **Advisory fork naming:** `domainaware/parsedmarc-ghsa-*`, the temporary private fork GitHub creates from an advisory. Copilot cannot review there; use the Opus review loop in `CLAUDE.md`.
+
 ## Local dev secrets
 
 If a config file is listed in `.gitignore`, treat its contents as secret. Do not paste its literal values into any tracked file — READMEs, docs, code comments, commit messages, PR descriptions, sample/test fixtures. Reference the variable name (e.g. `$SOME_PASSWORD`) or show a placeholder (`...`) instead, and tell the reader to pick their own values. This is both a real-leak hedge and a way to keep secret scanners (GitHub secret scanning, push protection, third-party scanners) from firing false positives on the repo. Defer to `.gitignore` as the source of truth on what's secret — the rule applies to any gitignored config file the project ever adds, not just the ones present today (currently `.env` and `parsedmarc*.ini`).
